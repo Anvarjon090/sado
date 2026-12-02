@@ -1,9 +1,16 @@
 import { DictationDemo } from '@/components/dictation-demo';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { KeyboardIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { apiJson } from '@/lib/api/client';
 import {
@@ -15,7 +22,7 @@ import { keyEventToAccelerator, isPureModifierEvent } from '@shared/utils/shortc
 import { SettingsSection, SettingsRow } from './settings-layout';
 
 export function ShortcutSettings() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const api = window.sado?.capture;
   const client = useQueryClient();
   const prefs = useDictationPreferences();
@@ -35,6 +42,35 @@ export function ShortcutSettings() {
   const [promptError, setPromptError] = useState(false);
   const savedPrompt = prefs.data?.prompt ?? '';
   const prompt = promptDraft ?? savedPrompt;
+  const [languageError, setLanguageError] = useState(false);
+  const spokenLanguage = prefs.data?.language ?? 'auto';
+  const languages = useQuery({
+    queryKey: ['dictation-languages'],
+    queryFn: () => apiJson<{ languages: string[] }>('/dictation/languages'),
+    staleTime: Infinity,
+  });
+  const languageCodes = languages.data?.languages;
+  // Named in the interface language, so the list reads and sorts naturally.
+  const languageItems = useMemo(() => {
+    let names: Intl.DisplayNames | null = null;
+    try {
+      names = new Intl.DisplayNames([i18n.language], { type: 'language' });
+    } catch {
+      // An interface locale Intl does not know: the codes still identify them.
+    }
+    const named = (languageCodes ?? [])
+      .map((value) => {
+        let label: string | undefined;
+        try {
+          label = names?.of(value);
+        } catch {
+          // A code this runtime cannot name.
+        }
+        return { value, label: label && label !== value ? label : value.toUpperCase() };
+      })
+      .sort((a, b) => a.label.localeCompare(b.label, i18n.language));
+    return [{ value: 'auto', label: t('voicePanel.language_auto') }, ...named];
+  }, [languageCodes, i18n.language, t]);
   useEffect(() => api?.onShortcutPressed?.(setVerifiedShortcut), [api]);
   useEffect(() => {
     if (!recording) return;
@@ -98,6 +134,22 @@ export function ShortcutSettings() {
       setBusy(false);
     }
   };
+  const saveLanguage = async (language: string) => {
+    setBusy(true);
+    setLanguageError(false);
+    try {
+      await apiJson('/dictation/prefs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ language }),
+      });
+      await client.invalidateQueries({ queryKey: dictationPreferencesKey });
+    } catch {
+      setLanguageError(true);
+    } finally {
+      setBusy(false);
+    }
+  };
   const savePrompt = async () => {
     setBusy(true);
     setPromptError(false);
@@ -136,6 +188,36 @@ export function ShortcutSettings() {
               {t('voicePanel.mode_' + value)}
             </Button>
           ))}
+        </SettingsRow>
+        <SettingsRow
+          id="dictation-language"
+          title={t('voicePanel.language_label')}
+          description={t('voicePanel.language_sub')}
+        >
+          <Select
+            items={languageItems}
+            value={spokenLanguage}
+            disabled={busy || !prefs.data}
+            onValueChange={(value) => {
+              if (typeof value === 'string' && value !== spokenLanguage) void saveLanguage(value);
+            }}
+          >
+            <SelectTrigger className="@2xl:w-56" aria-labelledby="dictation-language">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {languageItems.map((item) => (
+                <SelectItem key={item.value} value={item.value}>
+                  {item.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {languageError && (
+            <span role="alert" className="text-xs text-destructive">
+              {t('common.error')}
+            </span>
+          )}
         </SettingsRow>
         <SettingsRow
           id="dictation-prompt"

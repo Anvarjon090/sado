@@ -148,6 +148,7 @@ async def _transcribe_source(tmp_path: str, *, source_lease=None) -> dict:
             _gpu_pool,
             _run,
             what="Voice convert",
+            audio_path=tmp_path,
             on_abandon=release,
         )
     except asyncio.CancelledError:

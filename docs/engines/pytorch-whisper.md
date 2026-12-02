@@ -88,7 +88,23 @@ dub transcript.
   ([#549](https://github.com/Anvarjon090/sado/issues/549),
   [#1376](https://github.com/Anvarjon090/sado/issues/1376)).
 - Transcribes are time-bounded like every local engine:
-  `OMNIVOICE_TRANSCRIBE_CHUNK_TIMEOUT_S` (default 120 s per dub chunk),
-  `OMNIVOICE_ASR_TRANSCRIBE_TIMEOUT_S` (default 300 s whole-file).
+  `OMNIVOICE_TRANSCRIBE_CHUNK_TIMEOUT_S` (default 120 s per dub chunk). The
+  whole-file budget (`OMNIVOICE_ASR_TRANSCRIBE_TIMEOUT_S`, default 300 s) is a
+  floor: it grows with the recording and the device the engine actually runs on
+  (about 8 s of budget per audio second on CPU, 0.5 s on CUDA, capped at 4 h),
+  so a long file is not abandoned as "too heavy" mid-transcribe.
+- Some fine-tunes ship `"use_cache": false` in `config.json` (Sado ASR v1 does),
+  which makes Whisper decode without a KV cache — quadratic in the output and
+  several times slower on every device. The engine restores the cache at load
+  and passes `use_cache=True` to `generate()`: same weights, same text, normal
+  speed.
+- Word-level timestamps need a second pass that keeps every decoder layer's
+  cross-attention for the whole audio window — about 4 GB of free VRAM on top
+  of large-v3's weights. When the card cannot hold it, Windows backs the
+  tensors with shared system memory and a 12-second clip can run for minutes at
+  100 % GPU. The engine checks free VRAM first, sizes the decode batch to it,
+  and returns **segment** timestamps when word timing would not fit (logged as a
+  warning) — the transcript comes back in seconds instead of wedging the GPU
+  worker. Flush resident models or pick a smaller ASR model for word timing.
 
 Speed comparisons across engines live in [performance](../performance.md).

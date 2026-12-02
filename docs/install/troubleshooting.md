@@ -802,8 +802,11 @@ the backend, a wedged job fails after a timeout with this exact guidance. Tune
 the bounds with `OMNIVOICE_ASR_TRANSCRIBE_TIMEOUT_S` (whole-file transcription)
 and `OMNIVOICE_GENERATE_TIMEOUT_S` (generation) — both in seconds, default 300
 — and `OMNIVOICE_TRANSCRIBE_CHUNK_TIMEOUT_S` (per-chunk dub transcription,
-default 120). **Raise** them for very long single files/generations, **lower**
-them to fail faster on a small machine.
+default 120). The whole-file ASR value is a **floor**: the real budget grows
+with the recording and the device the engine runs on (about 8 s per audio
+second on CPU, 0.5 s on CUDA, capped at 4 h), so a long file is not abandoned
+while it is still making progress. **Raise** them for very long single
+files/generations, **lower** them to fail faster on a small machine.
 
 Saving a cloned voice without a transcript transcribes the reference with an
 installed speech-to-text model for at most 60 seconds
@@ -1020,6 +1023,41 @@ block in the [Linux source-build guide](linux.md#building-from-source).
 
 **Still stuck?** Open the details, copy the output, and file it with **Report**
 — that output is the thing that makes the failure diagnosable.
+
+## 14e. "Backend exited unexpectedly … PermissionError … OmniVoice"
+
+**Symptom:** the app shows **"The local engine stopped unexpectedly"** with
+`PermissionError: [WinError 5] Access is denied: '…\AppData\Roaming\OmniVoice'`
+(older builds: just `Backend exited unexpectedly (exit code 1)`).
+
+**Cause:** the backend could not create its data folder at startup. The usual
+reasons are a profile the process may not write to (a launcher or agent sandbox,
+Controlled Folder Access, a roaming profile on a read-only share) or a data
+folder that a previous run created with the wrong permissions. Sado keeps
+voices, projects and its database there, so it refuses to run without it.
+
+**Fixed (this build):** startup now stops with one actionable line instead of a
+traceback — it names the folder, the OS reason, and how to move it:
+
+> Sado cannot create its data folder 'C:\Users\…\AppData\Roaming\OmniVoice'
+> (Access is denied). … set OMNIVOICE_DATA_DIR … and restart Sado. A launcher
+> that runs Sado inside a restricted sandbox/profile can cause this too.
+
+A models/HF cache folder that cannot be created no longer blocks startup at
+all; it warns and falls back to the default cache.
+
+**What to do now:**
+
+1. Start Sado from the desktop shortcut or the installer — not from a
+   restricted shell, sandbox or remote-management tool.
+2. If the folder exists but belongs to another account (or a sandbox created
+   it), delete `%APPDATA%\OmniVoice` (or `~/Library/Application Support/OmniVoice`,
+   `~/.omnivoice`) and start Sado again — it recreates the folder and the
+   database on first run.
+3. To keep data somewhere else, set `OMNIVOICE_DATA_DIR` in
+   `~/.config/omnivoice/env` (Windows: `%USERPROFILE%\.config\omnivoice\env`)
+   or in Settings → Storage, then restart. Your existing voices move with the
+   folder you point at.
 
 ## 15. Archived Tauri app: stuck at "preparing" after a crash (Windows)
 

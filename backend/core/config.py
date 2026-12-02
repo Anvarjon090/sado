@@ -49,7 +49,13 @@ def _ensure_short_hf_cache_on_windows():
     if not local_app:
         return
     short_cache = os.path.join(local_app, "OmniVoice", "hf_cache")
-    os.makedirs(short_cache, exist_ok=True)
+    try:
+        os.makedirs(short_cache, exist_ok=True)
+    except OSError:
+        # A cache folder is optional: without it HF falls back to its own
+        # location. Never let a read-only LOCALAPPDATA kill the backend before
+        # the data folder (which the user CAN move) gets a chance to report.
+        return
     if "HF_TOKEN_PATH" not in os.environ:
         global HF_CLI_TOKEN_PATHS
         canonical = HF_CLI_TOKEN_PATHS[0]
@@ -96,11 +102,54 @@ LOG_PATH = os.path.join(DATA_DIR, "omnivoice.log")          # rolling runtime lo
 IDLE_TIMEOUT_SECONDS = int(os.environ.get("OMNIVOICE_IDLE_TIMEOUT", "900"))
 CPU_POOL_WORKERS = int(os.environ.get("OMNIVOICE_CPU_POOL", "0")) or min(8, (os.cpu_count() or 4))
 
-def ensure_dirs():
-    for d in [DATA_DIR, VOICES_DIR, OUTPUTS_DIR, DUB_DIR, PREVIEW_DIR]:
-        os.makedirs(d, exist_ok=True)
 
-ensure_dirs()
+class DataDirectoryError(RuntimeError):
+    """The app's data folders cannot be created — the message is user-facing.
+
+    Raised instead of a bare ``PermissionError`` so the shell's crash banner
+    ("Backend exited unexpectedly (exit code 1)") carries a sentence the user
+    can act on: which folder, why, and how to move it somewhere writable.
+    """
+
+
+def data_directory_message(directory, reason) -> str:
+    """One-line, actionable text for a data folder the app cannot create."""
+    return (
+        f"Sado cannot create its data folder '{directory}' ({reason}). "
+        "Sado keeps your voices, projects and database there. Pick a folder you "
+        "can write to: set OMNIVOICE_DATA_DIR (Settings > Data location, or the "
+        "same line in ~/.config/omnivoice/env) and restart Sado. A launcher that "
+        "runs Sado inside a restricted sandbox/profile can cause this too — start "
+        "Sado normally (desktop shortcut or installer) instead."
+    )
+
+
+def _make_app_dirs(create=None) -> None:
+    """Create DATA_DIR and its subfolders, or raise :class:`DataDirectoryError`.
+
+    ``create`` is the makedirs seam for tests. A folder that already exists is
+    fine even when this process cannot write to it yet — the first real write
+    reports the real problem; this only refuses to run with no folder at all.
+    """
+    create = create or os.makedirs
+    for directory in (DATA_DIR, VOICES_DIR, OUTPUTS_DIR, DUB_DIR, PREVIEW_DIR):
+        try:
+            create(directory, exist_ok=True)
+        except OSError as exc:
+            reason = exc.strerror or str(exc) or type(exc).__name__
+            raise DataDirectoryError(data_directory_message(directory, reason)) from exc
+
+
+def ensure_dirs():
+    _make_app_dirs()
+
+
+try:
+    ensure_dirs()
+except DataDirectoryError as _data_dir_error:  # pragma: no cover - startup path
+    # Import-time failure: exiting with the message (instead of a traceback)
+    # puts the actionable line in the shell's "last output" banner.
+    raise SystemExit(str(_data_dir_error)) from None
 
 # Ensure ffmpeg is on PATH for Whisper and other subprocesses (mostly relevant for Mac/Linux)
 if sys.platform != "win32":

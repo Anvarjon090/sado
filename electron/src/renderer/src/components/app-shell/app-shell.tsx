@@ -27,7 +27,10 @@ export function AppShell() {
       <EdgePaneSlotProvider value={{ left: leftSlot, right: paneSlot }}>
         <div className="app-surface relative flex h-full flex-col bg-background text-foreground">
           <AppTitlebar slotRef={setTitlebarSlot} />
-          <div className="flex min-h-0 flex-1">
+          {/* `relative` anchors the gate overlays (`absolute inset-0`) to this row,
+              so they open below the title bar instead of under the macOS traffic
+              lights and the title bar's own controls. */}
+          <div className="relative flex min-h-0 flex-1">
             {shellOnly ? (
               <>
                 <CommandPalette />

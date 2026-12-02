@@ -2,12 +2,20 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const mock = vi.hoisted(() => ({
-  apiJson: vi.fn(),
+  post: vi.fn(),
   prefs: { enabled: true, mode: 'hold', prompt: 'gRPC' },
 }));
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
+}));
 vi.mock('@/components/dictation-demo', () => ({ DictationDemo: () => null }));
-vi.mock('@/lib/api/client', () => ({ apiJson: mock.apiJson }));
+// The language list loads on mount; everything else is a save under test.
+vi.mock('@/lib/api/client', () => ({
+  apiJson: (path: string, init?: unknown) =>
+    path === '/dictation/languages'
+      ? Promise.resolve({ languages: ['en', 'uz'] })
+      : mock.post(path, init),
+}));
 vi.mock('@/hooks/use-native-dictation', () => ({
   dictationPreferencesKey: ['prefs'],
   nativeShortcutKey: ['native-shortcut'],
@@ -36,15 +44,15 @@ function renderSettings() {
   };
 }
 it('saves an edited vocabulary prompt and stays idle while unchanged', async () => {
-  mock.apiJson.mockResolvedValue({});
+  mock.post.mockResolvedValue({});
   const { field, save } = renderSettings();
   expect(field).toHaveValue('gRPC');
   expect(save).toBeDisabled();
   fireEvent.change(field, { target: { value: 'gRPC, Kubernetes' } });
   expect(save).toBeEnabled();
   fireEvent.click(save);
-  await waitFor(() => expect(mock.apiJson).toHaveBeenCalledTimes(1));
-  const [path, init] = mock.apiJson.mock.calls[0];
+  await waitFor(() => expect(mock.post).toHaveBeenCalledTimes(1));
+  const [path, init] = mock.post.mock.calls[0];
   expect(path).toBe('/dictation/prefs');
   expect(JSON.parse(init.body)).toEqual({ prompt: 'gRPC, Kubernetes' });
 });
@@ -59,7 +67,7 @@ it('follows the saved value again once an edit is reverted', () => {
 });
 it('locks the field while a save is in flight so typing is not lost', async () => {
   let finish: (value: unknown) => void = () => {};
-  mock.apiJson.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+  mock.post.mockReturnValue(new Promise((resolve) => (finish = resolve)));
   const { field, save } = renderSettings();
   fireEvent.change(field, { target: { value: 'gRPC, Kubernetes' } });
   fireEvent.click(save);
@@ -67,8 +75,14 @@ it('locks the field while a save is in flight so typing is not lost', async () =
   finish({});
   await waitFor(() => expect(field).toBeEnabled());
 });
+it('shows the saved dictation language by its name', async () => {
+  mock.prefs = { ...mock.prefs, language: 'uz' } as typeof mock.prefs;
+  render(tree());
+  const picker = screen.getByRole('combobox', { name: 'voicePanel.language_label' });
+  await waitFor(() => expect(picker).toHaveTextContent('Uzbek'));
+});
 it('reports a failed save next to the prompt', async () => {
-  mock.apiJson.mockRejectedValue(new Error('offline'));
+  mock.post.mockRejectedValue(new Error('offline'));
   const { field, save } = renderSettings();
   fireEvent.change(field, { target: { value: '' } });
   fireEvent.click(save);

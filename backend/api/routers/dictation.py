@@ -5,15 +5,21 @@ Exposes the seven sherpa-onnx dictation models and the dictation prefs the
 frontend dictation UI binds to.
 
     GET  /dictation/models   → the 7 models + install state (frontend model list)
-    GET  /dictation/prefs    → { enabled, mode, model_id, prompt }
+    GET  /dictation/prefs    → { enabled, mode, model_id, prompt, language }
     POST /dictation/prefs    → persist any subset of those prefs
+    GET  /dictation/languages → the codes ``language`` accepts
 
 Install state reuses the same HF-cache check the model store uses, so a model
 shown "installed" here is the same snapshot the backend will load.
 
 Prefs are stored in the shared ``prefs.json`` store under the ``dictation.*``
 namespace (``dictation.enabled``, ``dictation.mode``, ``dictation.model_id``,
-``dictation.prompt``), mirroring how the ASR/TTS engine picks persist.
+``dictation.prompt``, ``dictation.language``), mirroring how the ASR/TTS
+engine picks persist.
+
+``language`` is the language the user speaks — a Whisper code, or ``"auto"``
+(the default) to let the recogniser guess. Every engine that takes a language
+receives it on the live socket and on ``/transcribe``.
 
 ``prompt`` is an optional vocabulary hint (names, jargon, preferred script)
 handed to the capture engine as Whisper's ``initial_prompt`` on the live
@@ -43,6 +49,8 @@ PREF_ENABLED = "dictation.enabled"
 PREF_MODE = "dictation.mode"
 PREF_MODEL_ID = "dictation.model_id"
 PREF_PROMPT = "dictation.prompt"
+PREF_LANGUAGE = "dictation.language"
+LANGUAGE_AUTO = "auto"
 
 _DEFAULT_ENABLED = True
 _DEFAULT_MODE = "toggle"
@@ -61,16 +69,20 @@ def dictation_prompt() -> str:
 
 
 def dictation_transcribe_kwargs(backend) -> dict:
-    """Decode kwargs the vocabulary prompt adds for ``backend`` — empty when
-    no prompt is saved or the engine's ``transcribe()`` cannot take one."""
-    from services.asr_backend import transcribe_request_kwargs
+    """Decode kwargs dictation adds for ``backend``: the vocabulary prompt and
+    the dictation language. Each is left out when unset or when the engine's
+    ``transcribe()`` cannot take it."""
+    from services.asr_backend import dictation_language, transcribe_request_kwargs
 
     return transcribe_request_kwargs(
-        backend, {"initial_prompt": dictation_prompt() or None},
+        backend,
+        {"initial_prompt": dictation_prompt() or None, "language": dictation_language()},
     )
 
 
 def _read_prefs() -> dict:
+    from services.asr_backend import dictation_language
+
     mid = prefs.get(PREF_MODEL_ID, sd.DEFAULT_MODEL_ID)
     if not sd.is_sherpa_model(mid):
         mid = sd.DEFAULT_MODEL_ID
@@ -82,7 +94,16 @@ def _read_prefs() -> dict:
         "mode": mode,
         "model_id": mid,
         "prompt": dictation_prompt(),
+        "language": dictation_language() or LANGUAGE_AUTO,
     }
+
+
+@router.get("/dictation/languages", dependencies=[Depends(require_local)])
+def list_dictation_languages():
+    """The language codes ``dictation.language`` accepts, besides ``"auto"``."""
+    from services.asr_backend import WHISPER_LANGUAGES
+
+    return {"languages": sorted(WHISPER_LANGUAGES)}
 
 
 @router.get("/dictation/models", dependencies=[Depends(require_local)])
@@ -143,14 +164,26 @@ class DictationPrefsUpdate(BaseModel):
     mode: Optional[str] = None
     model_id: Optional[str] = None
     prompt: Optional[str] = None
+    language: Optional[str] = None
 
 
 @router.post("/dictation/prefs", dependencies=[Depends(require_local)])
 def set_dictation_prefs(req: DictationPrefsUpdate):
     """Persist any subset of the dictation prefs. Validates ``mode``,
-    ``model_id`` and ``prompt`` so a bad value can't wedge the capture engine.
-    An empty ``prompt`` clears it."""
+    ``model_id``, ``prompt`` and ``language`` so a bad value can't wedge the
+    capture engine. An empty ``prompt`` clears it; ``language`` is a Whisper
+    language code or ``"auto"``."""
     canonical = None
+    language = None
+    if req.language is not None:
+        from services.asr_backend import normalize_speech_language
+
+        language = normalize_speech_language(req.language) or LANGUAGE_AUTO
+        if language == LANGUAGE_AUTO and req.language.strip().lower() != LANGUAGE_AUTO:
+            raise HTTPException(
+                status_code=400,
+                detail=f"unsupported dictation language {req.language!r}",
+            )
     if req.mode is not None:
         if req.mode not in _VALID_MODES:
             raise HTTPException(
@@ -203,4 +236,7 @@ def set_dictation_prefs(req: DictationPrefsUpdate):
         prefs.set_(PREF_ENABLED, bool(req.enabled))
     if prompt is not None:
         prefs.set_(PREF_PROMPT, prompt)
+    if language is not None:
+        # Read per transcription, like the prompt: the loaded model stays.
+        prefs.set_(PREF_LANGUAGE, language)
     return _read_prefs()

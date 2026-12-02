@@ -2211,7 +2211,10 @@
     "mode_toggle": "Değiştir",
     "mode_hold": "Basılı tutun",
     "prompt_label": "Kelime ipucu",
-    "prompt_sub": "Dikte sırasında beklenen adlar, terimler ve yazımlar. Faster Whisper, MLX Whisper ve OpenAI uyumlu motorlar kullanır (sesle birlikte o sunucuya gönderilir); diğer motorlar yok sayar."
+    "prompt_sub": "Dikte sırasında beklenen adlar, terimler ve yazımlar. Faster Whisper, MLX Whisper ve OpenAI uyumlu motorlar kullanır (sesle birlikte o sunucuya gönderilir); diğer motorlar yok sayar.",
+    "language_label": "Dikte dili",
+    "language_sub": "Konuştuğunuz dil. Otomatik algılama onu benzer bir dille karıştırabilir; dili seçmek bunu önler. Dil kabul eden motorlarda dikte ve transkripsiyon için kullanılır.",
+    "language_auto": "Otomatik algıla"
   },
   "trimmer": {
     "title": "Referans sesini kırp",

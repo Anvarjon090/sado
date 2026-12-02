@@ -3391,6 +3391,27 @@ async def preload_model():
     except Exception:  # noqa: BLE001 -- preload selection must stay best-effort
         logger.debug("effective TTS preload selection failed", exc_info=True)
 
+    # Warm the native model only when it is the engine that will render. With
+    # another engine selected (Navoiy, CosyVoice, …) this load is pure cost:
+    # minutes of disk reads and several GB of VRAM that the first /generate
+    # must wait behind and then evict before its own engine can start. Seen on
+    # an 8 GB card: a Navoiy take queued behind a 100 s load nobody asked for.
+    try:
+        from services.tts_backend import OmniVoiceBackend, active_backend_id, get_backend_class
+
+        engine_id = active_backend_id()
+        try:
+            native = get_backend_class(engine_id) is OmniVoiceBackend
+        except ValueError:  # an engine id this build does not know
+            native = False
+        if not native:
+            logger.info(
+                "Native TTS preload skipped: %s is the selected engine.", engine_id
+            )
+            return
+    except Exception:  # noqa: BLE001 -- an unreadable selection keeps the old warm-up
+        logger.debug("TTS engine selection unavailable for preload", exc_info=True)
+
     # A machine lending its GPU has no local user to warm the model FOR. This
     # preload exists to make the first /generate feel instant for the person
     # sitting in front of the app; on a headless node there is nobody sitting

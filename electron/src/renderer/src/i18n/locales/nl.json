@@ -2211,7 +2211,10 @@
     "mode_toggle": "Schakel",
     "mode_hold": "Houd vast",
     "prompt_label": "Woordenschathint",
-    "prompt_sub": "Verwachte namen, vaktermen en spellingen tijdens het dicteren. Gebruikt door Faster Whisper, MLX Whisper en OpenAI-compatibele engines (samen met de audio naar die server verzonden); andere engines negeren het."
+    "prompt_sub": "Verwachte namen, vaktermen en spellingen tijdens het dicteren. Gebruikt door Faster Whisper, MLX Whisper en OpenAI-compatibele engines (samen met de audio naar die server verzonden); andere engines negeren het.",
+    "language_label": "Dicteertaal",
+    "language_sub": "De taal die je spreekt. Automatische detectie kan die verwarren met een verwante taal; zelf kiezen voorkomt dat. Gebruikt voor dicteren en transcriptie bij engines die een taal accepteren.",
+    "language_auto": "Automatisch detecteren"
   },
   "trimmer": {
     "title": "Referentie-audio trimmen",

@@ -58,7 +58,9 @@ async def transcribe_audio(
 
     Args:
         audio: The audio file to transcribe.
-        language: Optional language hint (not currently used; auto-detected).
+        language: Optional spoken-language code ("uz", "en", …) for engines
+              that accept one. Defaults to the saved dictation language
+              (Settings → Dictation), which itself defaults to auto-detect.
         model: Whisper model size (legacy; ignored in dual-mode architecture).
         mode: 'fast' (default) uses MLX Turbo for speed; 'accurate' uses
               the selected ASR engine with word-level timing. 'reference' uses
@@ -135,6 +137,22 @@ async def transcribe_audio(
                 return {}
             return dictation_transcribe_kwargs(backend)
 
+        def _decode_kwargs(backend) -> dict:
+            # The spoken language: the caller's, else the saved dictation
+            # language. A voice-clone reference clip is in the voice's own
+            # language, so only an explicit hint applies to it.
+            from services.asr_backend import speech_language_kwargs, transcribe_request_kwargs
+
+            if requested_mode == "reference":
+                from services.asr_backend import normalize_speech_language
+
+                spoken = transcribe_request_kwargs(
+                    backend, {"language": normalize_speech_language(language)},
+                )
+            else:
+                spoken = speech_language_kwargs(backend, language)
+            return {**_prompt_kwargs(backend), **spoken}
+
         def _run():
             if use_active_asr:
                 # Accurate mode: full WhisperX with forced alignment —
@@ -146,7 +164,7 @@ async def transcribe_audio(
                 from services.asr_backend import load_active_asr_backend
                 backend = load_active_asr_backend(require_installed=True) if requested_mode == "reference" else load_active_asr_backend()
                 result = backend.transcribe(
-                    tmp.name, word_timestamps=use_accurate, **_prompt_kwargs(backend),
+                    tmp.name, word_timestamps=use_accurate, **_decode_kwargs(backend),
                 )
             else:
                 # Fast mode (default): use the fastest available engine
@@ -155,7 +173,7 @@ async def transcribe_audio(
                 from services.asr_backend import get_capture_asr_backend
                 backend = get_capture_asr_backend()
                 result = backend.transcribe(
-                    tmp.name, word_timestamps=False, **_prompt_kwargs(backend),
+                    tmp.name, word_timestamps=False, **_decode_kwargs(backend),
                 )
             sherpa_model_id = getattr(getattr(backend, "spec", None), "id", None)
             return result, backend.id, sherpa_model_id
@@ -169,7 +187,7 @@ async def transcribe_audio(
         t0 = time.perf_counter()
         try:
             result, engine_id, sherpa_model_id = await run_transcribe_guarded(
-                _gpu_pool, _run, what="Dictation",
+                _gpu_pool, _run, what="Dictation", audio_path=tmp.name,
             )
         except ASRTimeoutError as e:
             # Backend is alive — ASR couldn't finish. 504 with guidance, not a
@@ -220,10 +238,16 @@ async def transcribe_audio(
 
                     # No vocabulary prompt here: this text is the evidence for
                     # demoting the sherpa model, and Whisper can echo a prompt
-                    # on noise — it must come from the audio alone.
+                    # on noise — it must come from the audio alone. The spoken
+                    # language is not a bias of that kind, so it still applies.
+                    from services.asr_backend import speech_language_kwargs
+
                     fallback = get_capture_asr_backend(skip_sherpa=True)
                     return (
-                        fallback.transcribe(tmp.name, word_timestamps=False),
+                        fallback.transcribe(
+                            tmp.name, word_timestamps=False,
+                            **speech_language_kwargs(fallback, language),
+                        ),
                         fallback.id,
                     )
 
@@ -232,6 +256,7 @@ async def transcribe_audio(
                         _gpu_pool,
                         _run_fallback,
                         what="Dictation fallback",
+                        audio_path=tmp.name,
                     )
                     fallback_text = str(fallback_result.get("text") or "").strip()
                     if not fallback_text and fallback_result.get("segments"):

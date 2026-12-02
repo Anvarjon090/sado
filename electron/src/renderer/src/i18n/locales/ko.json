@@ -2211,7 +2211,10 @@
     "mode_toggle": "토글",
     "mode_hold": "길게 누르기",
     "prompt_label": "어휘 힌트",
-    "prompt_sub": "받아쓰기 중 예상되는 이름, 전문 용어, 표기. Faster Whisper, MLX Whisper, OpenAI 호환 엔진만 사용하며(오디오와 함께 해당 서버로 전송됨), 다른 엔진은 무시합니다."
+    "prompt_sub": "받아쓰기 중 예상되는 이름, 전문 용어, 표기. Faster Whisper, MLX Whisper, OpenAI 호환 엔진만 사용하며(오디오와 함께 해당 서버로 전송됨), 다른 엔진은 무시합니다.",
+    "language_label": "받아쓰기 언어",
+    "language_sub": "사용자가 말하는 언어입니다. 자동 감지는 비슷한 언어와 혼동할 수 있으며, 언어를 선택하면 이를 막을 수 있습니다. 언어를 지정할 수 있는 엔진에서 받아쓰기와 전사에 사용됩니다.",
+    "language_auto": "자동 감지"
   },
   "trimmer": {
     "title": "참조 오디오 다듬기",

@@ -2213,7 +2213,10 @@
     "mode_toggle": "Basculer",
     "mode_hold": "Tenir",
     "prompt_label": "Indice de vocabulaire",
-    "prompt_sub": "Noms, jargon et orthographes attendus pendant la dictée. Utilisé par Faster Whisper, MLX Whisper et les moteurs compatibles OpenAI (envoyé à ce serveur avec l’audio) ; les autres moteurs l’ignorent."
+    "prompt_sub": "Noms, jargon et orthographes attendus pendant la dictée. Utilisé par Faster Whisper, MLX Whisper et les moteurs compatibles OpenAI (envoyé à ce serveur avec l’audio) ; les autres moteurs l’ignorent.",
+    "language_label": "Langue de dictée",
+    "language_sub": "La langue que vous parlez. La détection automatique peut la confondre avec une langue proche ; la choisir l'évite. Utilisée pour la dictée et la transcription avec les moteurs qui acceptent une langue.",
+    "language_auto": "Détection automatique"
   },
   "trimmer": {
     "title": "Couper l'audio de référence",

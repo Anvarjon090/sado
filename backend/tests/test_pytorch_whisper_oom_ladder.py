@@ -22,7 +22,8 @@ class _FakePipe:
         self.oom_below_batch = oom_below_batch
         self.calls = []
 
-    def __call__(self, _audio, *, return_timestamps, chunk_length_s, batch_size):
+    def __call__(self, _audio, *, return_timestamps, chunk_length_s, batch_size,
+                 generate_kwargs=None):
         self.calls.append(batch_size)
         if batch_size > self.oom_below_batch:
             raise _OOM

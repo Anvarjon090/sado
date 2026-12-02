@@ -295,7 +295,8 @@ def _env_seconds(name: str, default: float) -> float:
     return value if value > 0 else default
 
 
-def _backend_budget_s(kind: str, text: str = "") -> float | None:
+def _backend_budget_s(kind: str, text: str = "", *,
+                      audio_duration: float | None = None) -> float | None:
     """The backend's own execution budget for this kind of request, read from
     the environment variables and defaults the backend itself uses.
 
@@ -305,8 +306,14 @@ def _backend_budget_s(kind: str, text: str = "") -> float | None:
     """
     if kind == "transcribe":
         # run_transcribe_guarded starts this clock when the job is submitted,
-        # so time spent queued in the pool already counts against it.
-        return _env_seconds("OMNIVOICE_ASR_TRANSCRIBE_TIMEOUT_S", 300.0)
+        # so time spent queued in the pool already counts against it. Its wall
+        # scales with the audio length (a long file on CPU is not a hang), and
+        # the tool must follow the same input or it gives up on a job the
+        # backend would have finished. The device is unknown in this process
+        # (it is not the backend), so budget the slow path.
+        from services.asr_backend import asr_transcribe_budget
+
+        return asr_transcribe_budget(duration=audio_duration, device="cpu")
     if kind == "generate":
         base = max(
             _env_seconds("OMNIVOICE_GENERATE_TIMEOUT_S", 300.0),
@@ -328,7 +335,8 @@ def _backend_budget_s(kind: str, text: str = "") -> float | None:
     return None
 
 
-def _post_timeout_s(kind: str = "", text: str = "") -> float:
+def _post_timeout_s(kind: str = "", text: str = "", *,
+                    audio_duration: float | None = None) -> float:
     """Seconds a tool waits on a backend POST.
 
     An explicit OMNIVOICE_MCP_TIMEOUT_S wins. Otherwise the tool waits for the
@@ -338,8 +346,27 @@ def _post_timeout_s(kind: str = "", text: str = "") -> float:
     """
     if os.environ.get("OMNIVOICE_MCP_TIMEOUT_S", "").strip():
         return _env_seconds("OMNIVOICE_MCP_TIMEOUT_S", 120.0)
-    budget = _backend_budget_s(kind, text)
+    budget = _backend_budget_s(kind, text, audio_duration=audio_duration)
     return 120.0 if budget is None else max(120.0, budget + _BACKEND_GRACE_S)
+
+
+def _uploaded_audio_duration_s(raw: bytes | None) -> float | None:
+    """Length of an uploaded clip, when libsndfile can read it (wav/flac/ogg).
+
+    The transcribe budget follows the file, so a tool that waits a flat wall
+    would cut off a job the backend still has time for. An unreadable container
+    (mp3/m4a here) leaves the flat budget in place, exactly as before.
+    """
+    if not raw:
+        return None
+    try:
+        import io
+
+        import soundfile as sf
+
+        return float(sf.info(io.BytesIO(raw)).duration or 0.0) or None
+    except Exception:  # noqa: BLE001 — a probe must never block the call
+        return None
 
 
 def _maybe_number(value):
@@ -666,7 +693,9 @@ def create_mcp_server(app=None):
             "/transcribe", data=data,
             files={"audio": (f"audio{_sniff_audio_ext(raw)}", raw,
                              "application/octet-stream")},
-            timeout=_post_timeout_s("transcribe"),
+            timeout=_post_timeout_s(
+                "transcribe", audio_duration=_uploaded_audio_duration_s(raw),
+            ),
         )
         return json.dumps(r.json())
 

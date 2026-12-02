@@ -50,16 +50,158 @@ logger = logging.getLogger("omnivoice.asr")
 # where the resident TTS model contends for memory — hung the request *and* tied
 # up a GPU-pool worker, surfacing in the UI as the misleading "can't reach the
 # local backend" (TamKieu / Vietnam report). Bound them so a hang becomes a fast,
-# actionable error instead. Generous default (whole-file large-v3 on CPU is slow
-# but valid); override with the env var for very long single files.
+# actionable error instead. The floor is generous (whole-file large-v3 on CPU is
+# slow but valid) and :func:`asr_transcribe_budget` raises it with the input: a
+# flat wall abandons work that is legitimately long, not just wedged work.
 ASR_TRANSCRIBE_TIMEOUT_S = float(os.environ.get("OMNIVOICE_ASR_TRANSCRIBE_TIMEOUT_S", "300.0"))
+
+#: Seconds of transcribe budgeted per second of audio, by the device the engine
+#: actually runs on. These are safety envelopes, not benchmarks: a Whisper
+#: large-v3 checkpoint decodes several times *slower* than realtime on CPU, so a
+#: fixed 300 s wall abandoned files that were still making progress (the
+#: "OpenAI transcription exceeded 300s" 504 on a 10-minute upload). A CUDA host
+#: finishes far inside its envelope; the guard only trips on a real wedge.
+_ASR_BUDGET_S_PER_AUDIO_S = {"cuda": 0.5, "mps": 1.5, "cpu": 8.0}
+#: Fixed overhead (model load, alignment pass) added to the scaled budget.
+_ASR_BUDGET_SLACK_S = 120.0
+#: A genuinely wedged native call must eventually be declared lost, however long
+#: the input — 4 h of audio on CPU is already far beyond any real transcription.
+_ASR_BUDGET_CEILING_S = 4 * 60 * 60.0
+
+#: Where the PyTorch Whisper pipeline actually landed (``cuda``/``mps``/``cpu``)
+#: and why, set at load. The VRAM preflight can send a CUDA host to CPU, and the
+#: whole-file guard must budget from the device in use — never from the host's
+#: theoretical one — or the CPU job is abandoned mid-work again.
+_LAST_PYTORCH_ASR_DEVICE: str | None = None
+_LAST_PYTORCH_ASR_DEVICE_NOTE: str | None = None
+
+
+def _audio_duration_seconds(audio_path: str | None) -> float | None:
+    """Length of ``audio_path`` in seconds, or None when it can't be measured.
+
+    libsndfile covers WAV/FLAC/OGG with no subprocess; container formats
+    (MP4/M4A uploads) fall through to the bundled ffprobe, which is already the
+    validated media tool. Never raises — the caller keeps its flat budget.
+    """
+    if not audio_path:
+        return None
+    try:
+        import soundfile as sf
+
+        duration = float(sf.info(audio_path).duration or 0.0)
+        if duration > 0:
+            return duration
+    except Exception:  # noqa: BLE001 — unreadable here does not mean unreadable
+        pass
+    try:
+        import subprocess
+
+        from services.ffmpeg_utils import resolve_ffprobe
+
+        probe = resolve_ffprobe()
+        if not probe:
+            return None
+        out = subprocess.run(
+            [probe, "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=noprint_wrappers=1:nokey=1", audio_path],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+        duration = float((out.stdout or "").strip() or 0.0)
+        return duration if duration > 0 else None
+    except Exception:  # noqa: BLE001 — best-effort probe, never blocks ASR
+        return None
+
+
+def _asr_budget_device() -> str:
+    """The device the active ASR engine will actually run on (best effort)."""
+    try:
+        if active_backend_id() == PyTorchWhisperBackend.id and _LAST_PYTORCH_ASR_DEVICE:
+            return _LAST_PYTORCH_ASR_DEVICE
+    except Exception:  # noqa: BLE001 — a failed probe falls back to the host
+        pass
+    try:
+        from services.model_manager import get_best_device
+
+        return str(get_best_device())
+    except Exception:  # noqa: BLE001
+        return "cpu"
+
+
+def _asr_budget_factor(device: str) -> float:
+    device = (device or "").lower()
+    if device.startswith("cuda"):
+        return _ASR_BUDGET_S_PER_AUDIO_S["cuda"]
+    if device.startswith("mps"):
+        return _ASR_BUDGET_S_PER_AUDIO_S["mps"]
+    return _ASR_BUDGET_S_PER_AUDIO_S["cpu"]
+
+
+def _pytorch_asr_device_note() -> str | None:
+    """The CPU-fallback explanation, only while PyTorch Whisper is the engine.
+
+    The note is recorded at load so a timeout can say *why* the transcribe is
+    slow on a CUDA host; a stale note from an earlier engine would misdiagnose.
+    """
+    try:
+        if active_backend_id() != PyTorchWhisperBackend.id:
+            return None
+    except Exception:  # noqa: BLE001 — diagnosis must never hide the error
+        return None
+    return _LAST_PYTORCH_ASR_DEVICE_NOTE
+
+
+def _transcribe_timeout_floor() -> float:
+    """The flat floor for a whole-file transcribe, read live.
+
+    The env var is documented as the way to raise the budget for very long
+    single files, so it must apply to a process that was already running when
+    it was set — not only to the next import.
+    """
+    raw = os.environ.get("OMNIVOICE_ASR_TRANSCRIBE_TIMEOUT_S")
+    if raw and str(raw).strip():
+        try:
+            value = float(raw)
+            if value > 0:
+                return value
+        except ValueError:
+            pass
+    return float(ASR_TRANSCRIBE_TIMEOUT_S)
+
+
+def asr_transcribe_budget(audio_path: str | None = None, *,
+                          duration: float | None = None,
+                          device: str | None = None) -> float:
+    """Wall-clock budget for a whole-file transcribe, scaled to its input.
+
+    The guard exists to catch a wedged native call, not to cap work that is
+    legitimately long: transcribe cost is proportional to the audio length and
+    inverse to the compute available, so the budget is
+    ``max(floor, 120s + duration x device factor)`` with a 4 h ceiling. An
+    unknown duration keeps the flat :data:`ASR_TRANSCRIBE_TIMEOUT_S` floor, so
+    a caller that can't measure the file behaves exactly as before.
+
+    ``device`` lets a caller that cannot see the engine's device (the MCP tool
+    is a separate process and must not import torch just to size a wait) pass
+    the slow path explicitly; omitted, the engine's actual device is probed.
+    """
+    floor = _transcribe_timeout_floor()
+    if duration is None:
+        duration = _audio_duration_seconds(audio_path)
+    if not duration or duration <= 0:
+        return floor
+    factor = _asr_budget_factor(device or _asr_budget_device())
+    return min(
+        _ASR_BUDGET_CEILING_S,
+        max(floor, _ASR_BUDGET_SLACK_S + float(duration) * factor),
+    )
 
 
 class ASRTimeoutError(TimeoutError):
-    """Raised when a whole-file transcribe exceeds ASR_TRANSCRIBE_TIMEOUT_S.
+    """Raised when a whole-file transcribe exceeds its time budget.
 
     Carries a user-actionable message: the backend is alive (this is not a
-    connection failure) — the ASR model is too heavy for the available compute.
+    connection failure) — the transcribe outran a budget already scaled to the
+    file's length and the device in use.
     """
 
 
@@ -149,13 +291,19 @@ def _isolated_engine_hint(streak: int) -> str:
 
 
 async def run_transcribe_guarded(executor, fn, *, what: str = "ASR",
-                                 timeout: float = ASR_TRANSCRIBE_TIMEOUT_S,
+                                 timeout: float | None = None,
+                                 audio_path: str | None = None,
                                  timeout_env: str = "OMNIVOICE_ASR_TRANSCRIBE_TIMEOUT_S",
                                  reset_on_timeout: bool = False,
                                  on_abandon=None):
     """Run a blocking transcribe ``fn`` in ``executor`` with a hard wall-clock
     bound. On timeout, raise :class:`ASRTimeoutError` with guidance instead of
     letting the request hang forever.
+
+    ``timeout`` defaults to :func:`asr_transcribe_budget` for ``audio_path``: a
+    flat wall abandons a long-but-healthy transcribe (the OpenAI 504 report), so
+    the default grows with the file and the device in use. An explicit
+    ``timeout`` (the chunked dub path's own knobs) is always honoured as given.
 
     A future cannot cancel the underlying thread, so a timed-out
     in-process CTranslate2/whisperx call still owns its model and device. The
@@ -172,6 +320,9 @@ async def run_transcribe_guarded(executor, fn, *, what: str = "ASR",
     from services.inference_cancellation import InferenceCancellation
     cancellation = InferenceCancellation()
     loop = asyncio.get_running_loop()
+    measured = _audio_duration_seconds(audio_path)
+    if timeout is None:
+        timeout = asr_transcribe_budget(duration=measured)
     # Same SystemExit containment as the TTS pool (#1133 class): an ASR
     # dependency written as a CLI must not be able to shut the backend down.
     inner = contain_system_exit(fn, what)
@@ -232,8 +383,19 @@ async def run_transcribe_guarded(executor, fn, *, what: str = "ASR",
         streak = _note_transcribe_timeout()
         msg = (
             f"{what} transcription exceeded {timeout:.0f}s and was abandoned — "
-            "the backend is running, but the ASR model is too heavy for the "
-            "available compute. Most often the GPU is VRAM-starved: the resident "
+            "the backend is running, but this transcribe outran its budget. "
+        )
+        if measured:
+            # Say how the budget was derived: "too heavy" alone is unfalsifiable,
+            # and the same file can be fine once VRAM is freed or the model is
+            # smaller.
+            msg += (
+                f"That budget already scales with the input ({measured / 60:.1f} min "
+                f"of audio on {_asr_budget_device() or 'this device'}), so the "
+                "engine is running well below realtime here. "
+            )
+        msg += (
+            "Most often the GPU is VRAM-starved: the resident "
             "TTS model and a large ASR model (large-v3) contend for memory. "
             "The native call cannot be killed safely, so its capacity remains "
             "reserved until it exits. For a durable fix Flush the "
@@ -241,6 +403,8 @@ async def run_transcribe_guarded(executor, fn, *, what: str = "ASR",
             f"the engine's Weights list in Model Catalogue, or set ASR to CPU. (Raise {timeout_env} "
             "for very long transcribes.)"
         )
+        if _pytorch_asr_device_note():
+            msg += " " + _pytorch_asr_device_note()
         hint = _isolated_engine_hint(streak)
         if hint:
             msg += " " + hint
@@ -1437,6 +1601,55 @@ class MLXWhisperBackend(ASRBackend):
 # ── PyTorch Whisper fallback (CUDA / CPU via pipeline) ─────────────────────
 
 
+def _remember_pytorch_device(device: str, note: str | None) -> None:
+    """Record where the PyTorch Whisper pipeline landed, for the ASR budget and
+    the timeout message (see :func:`asr_transcribe_budget`)."""
+    global _LAST_PYTORCH_ASR_DEVICE, _LAST_PYTORCH_ASR_DEVICE_NOTE
+    _LAST_PYTORCH_ASR_DEVICE = (device or "").split(":")[0].lower() or None
+    _LAST_PYTORCH_ASR_DEVICE_NOTE = note
+
+
+def enable_whisper_kv_cache(pipe) -> bool:
+    """Re-enable the decoder KV cache a Whisper checkpoint may ship disabled.
+
+    Whisper decodes one token at a time, and with ``use_cache`` off every step
+    re-runs the whole decoder prefix, so decode cost grows quadratically with
+    the output length. Measured on a 40-token clip (whisper-small, CPU): 225
+    decoder token-positions and 30.5 s instead of 21 and 11.0 s — and a chunk
+    that runs to Whisper's 448-token cap is far worse.
+
+    ``aisha-org/sado-asr-v1`` ships ``"use_cache": false`` in its config.json,
+    which is what turned whole-file transcription into the "ASR transcription
+    exceeded 300s — the ASR model is too heavy" 504. The flag is a
+    runtime choice: same weights, same output, only the decode cost changes, so
+    restoring it is safe for any Whisper checkpoint.
+
+    Returns True when a disabled flag was restored.
+    """
+    model = getattr(pipe, "model", None)
+    if model is None:
+        return False
+    restored = False
+    config = getattr(model, "config", None)
+    if config is not None and getattr(config, "use_cache", True) is False:
+        config.use_cache = True
+        restored = True
+    generation_config = getattr(model, "generation_config", None)
+    if generation_config is not None and getattr(
+        generation_config, "use_cache", None
+    ) is False:
+        generation_config.use_cache = True
+        restored = True
+    if restored:
+        name = getattr(model, "name_or_path", "?")
+        logger.info(
+            "Whisper checkpoint %s ships the decoder KV cache disabled; "
+            "restored it (uncached decoding is quadratic in the output length).",
+            name,
+        )
+    return restored
+
+
 class PyTorchWhisperBackend(ASRBackend):
     id = "pytorch-whisper"
     display_name = "PyTorch Whisper (CUDA / CPU via transformers pipeline)"
@@ -1515,6 +1728,7 @@ class PyTorchWhisperBackend(ASRBackend):
         if not device.startswith("cuda") or os.environ.get(
             "OMNIVOICE_ASR_VRAM_PREFLIGHT", "1"
         ).strip().lower() in ("0", "false", "no"):
+            _remember_pytorch_device(device, None)
             return device
         try:
             import torch
@@ -1522,10 +1736,12 @@ class PyTorchWhisperBackend(ASRBackend):
             free, _total = torch.cuda.mem_get_info()
             free_gb = free / 1024**3
         except Exception:  # noqa: BLE001 — an unavailable probe must not block ASR
+            _remember_pytorch_device(device, None)
             return device
         model_name = model_name or cls._model_name()
         budget_gb = cls._cuda_budget_gb(model_name)
         if free_gb >= budget_gb:
+            _remember_pytorch_device(device, None)
             return device
         logger.warning(
             "PyTorch Whisper VRAM preflight: %.1f GB free < %.1f GB needed "
@@ -1535,6 +1751,13 @@ class PyTorchWhisperBackend(ASRBackend):
             free_gb,
             budget_gb,
             model_name,
+        )
+        _remember_pytorch_device(
+            "cpu",
+            "It ran on CPU: only "
+            f"{free_gb:.1f} GB of VRAM was free and {model_name} needs "
+            f"{budget_gb:.1f} GB on this GPU — Flush the resident model (or pick "
+            "a smaller ASR model) and retry to transcribe at GPU speed.",
         )
         return "cpu"
 
@@ -1554,6 +1777,7 @@ class PyTorchWhisperBackend(ASRBackend):
 
     def _ensure_pipe(self):
         if self._pipe is not None:
+            enable_whisper_kv_cache(self._pipe)
             if self._pipe_model is None or self._pipe_model == self._model_name():
                 return
             self._pipe = None  # a different model was selected since the build
@@ -1586,6 +1810,7 @@ class PyTorchWhisperBackend(ASRBackend):
                 # low-VRAM fallback entirely on CPU.
                 device=device,
             )
+            enable_whisper_kv_cache(self._pipe)
         except Exception as e:
             # Pipeline construction can fail for OOM, an unreadable checkpoint,
             # missing packages or networking. Do not inject AutoFeatureExtractor
@@ -1604,6 +1829,63 @@ class PyTorchWhisperBackend(ASRBackend):
     #: gave up, leaving a hole in the transcript). Step down, then use CPU.
     _CUDA_BATCH_LADDER = (16, 4, 1)
     _CUDA_BATCH_LADDER_WORD_TS = (8, 2, 1)
+
+    #: Decode workspace per batched 15 s chunk (GB), measured on large-v3: a
+    #: plain decode holds the encoder output plus the decoder state; word
+    #: timestamps additionally keep every layer's cross-attention for the whole
+    #: window (`alignment_heads`), which is where the gigabytes go.
+    _CUDA_GB_PER_BATCH_ITEM = 0.12
+    #: Free VRAM word-level timestamps need on top of the loaded weights.
+    #: Measured on an RTX 2070 SUPER (8 GB): the alignment pass took the card
+    #: from 3.9 GB to 7.75 GB used even at batch_size=1, and then the decode ran
+    #: for minutes at 100 % GPU — Windows backs the overflowing tensors with
+    #: shared system RAM instead of raising OOM, so the batch ladder never sees
+    #: a failure and the pool worker wedges. Under this, return segment
+    #: timestamps (short, reliable) instead of hanging.
+    _WORD_TS_MIN_FREE_GB = 4.5
+
+    def _cuda_ladder(self, word_timestamps: bool) -> tuple[int, ...]:
+        """Batch sizes to try, largest first, capped by the VRAM free *now*.
+
+        The card is shared by the time a chunk decodes (watermark model, a
+        resident TTS engine, other apps), so the ladder's top rung must fit the
+        current free VRAM rather than the model's own budget.
+        """
+        base = (
+            self._CUDA_BATCH_LADDER_WORD_TS if word_timestamps
+            else self._CUDA_BATCH_LADDER
+        )
+        try:
+            import torch
+
+            free_gb = torch.cuda.mem_get_info()[0] / 1024 ** 3
+        except Exception:  # noqa: BLE001 — no probe keeps the documented ladder
+            return base
+        per_item = self._CUDA_GB_PER_BATCH_ITEM * (
+            2.5 if word_timestamps else 1.0
+        )
+        usable = free_gb - self._CUDA_HEADROOM_GB
+        fits = int(usable // per_item) if usable > 0 else 0
+        ladder = tuple(size for size in base if size <= fits) or (1,)
+        if ladder != base:
+            logger.info(
+                "PyTorch Whisper: %.1f GB free VRAM sizes the decode batch to %s "
+                "(instead of %s).",
+                free_gb, list(ladder), list(base),
+            )
+        return ladder
+
+    def _word_timestamps_affordable(self) -> bool:
+        """Whether this GPU has room for the word-alignment pass right now."""
+        if not self._on_cuda():
+            return True
+        try:
+            import torch
+
+            free_gb = torch.cuda.mem_get_info()[0] / 1024 ** 3
+        except Exception:  # noqa: BLE001 — never block ASR on a bad probe
+            return True
+        return free_gb >= self._WORD_TS_MIN_FREE_GB
 
     @staticmethod
     def _is_oom(exc: BaseException) -> bool:
@@ -1624,6 +1906,7 @@ class PyTorchWhisperBackend(ASRBackend):
         # up the default model here could download a different model offline.
         self._pipe.model.to(device="cpu", dtype=torch.float32)
         self._pipe.device = torch.device("cpu")
+        _remember_pytorch_device("cpu", None)
         try:
             torch.cuda.empty_cache()
         except Exception:
@@ -1639,9 +1922,20 @@ class PyTorchWhisperBackend(ASRBackend):
                    language: str | None = None, task: str = "transcribe") -> dict:
         import soundfile as sf
         self._ensure_pipe()
+        # A borrowed TTS-model ASR head is not built here, so restore its cache
+        # at the call too — a checkpoint that ships `use_cache: false` decodes
+        # quadratically and looks like "the model is too heavy".
+        enable_whisper_kv_cache(self._pipe)
+        # A checkpoint fine-tuned on one language still auto-detects unless
+        # told otherwise, and a wrong guess decodes in that other language.
+        language = language or _SINGLE_LANGUAGE_CHECKPOINTS.get(self._pipe_model or "")
         # transformers' Whisper generate() takes language/task; a prompt needs
         # tokenizer-specific prompt_ids, so it is not advertised here.
         generate_kwargs = whisper_request_options(language, None, None, task)
+        # Belt and braces for the same checkpoint flag: pass the cache choice as
+        # a generate kwarg, which outranks whatever the pipeline resolved from
+        # the model config.
+        generate_kwargs.setdefault("use_cache", True)
         # #2039: libsndfile cannot open MP4/M4A (AAC), which /transcribe and
         # the MCP tool both accept. Those decode through the validated ffmpeg
         # path, which resamples to 16 kHz properly. Anything soundfile can
@@ -1654,20 +1948,41 @@ class PyTorchWhisperBackend(ASRBackend):
         if audio_np.ndim > 1:
             audio_np = audio_np.mean(axis=1)
 
+        # Word-level timing costs a whole alignment pass over every decoder
+        # layer's cross-attention — several GB. On a card without that room it
+        # does not fail, it thrashes: Windows backs the tensors with shared
+        # system RAM and a 12-second clip runs for minutes at 100 % GPU, wedging
+        # the pool worker (#730 pattern). Degrade to the segment timestamps the
+        # pipeline produces anyway, and say why in the log.
+        word_ts = word_timestamps and self._word_timestamps_affordable()
+        if word_timestamps and not word_ts:
+            free_gb = 0.0
+            try:
+                import torch
+
+                free_gb = torch.cuda.mem_get_info()[0] / 1024 ** 3
+            except Exception:  # noqa: BLE001
+                pass
+            logger.warning(
+                "PyTorch Whisper: word-level timestamps need about %.1f GB of "
+                "free VRAM for %s's alignment pass and only %.1f GB is free — "
+                "returning segment timestamps instead of hanging. Flush models "
+                "or pick a smaller ASR model for word timing.",
+                self._WORD_TS_MIN_FREE_GB, self._pipe_model or "this checkpoint",
+                free_gb,
+            )
+
         def _run(batch_size: int):
             return self._pipe(
                 {"array": audio_np, "sampling_rate": sr},
-                return_timestamps="word" if word_timestamps else True,
+                return_timestamps="word" if word_ts else True,
                 chunk_length_s=15,
                 batch_size=batch_size,
-                **({"generate_kwargs": generate_kwargs} if generate_kwargs else {}),
+                generate_kwargs=generate_kwargs,
             )
 
         if self._on_cuda():
-            ladder = (
-                self._CUDA_BATCH_LADDER_WORD_TS if word_timestamps
-                else self._CUDA_BATCH_LADDER
-            )
+            ladder = self._cuda_ladder(word_ts)
             for i, bs in enumerate(ladder):
                 try:
                     result = _run(bs)
@@ -2114,6 +2429,7 @@ class SherpaDictationBackend(ASRBackend):
         from services.performance_profiles import requested_tier
         self.performance_tier = requested_tier("dictation")
         self._rec = None  # lazy OfflineRecognizer / OnlineRecognizer
+        self._rec_language = ""  # the language `_rec` was built for ("" = auto)
         # One backend is shared across live-dictation WS sessions (see
         # get_sherpa_dictation_backend), so guard the one-time recognizer build
         # against two sessions racing to construct it concurrently. Each session
@@ -2144,35 +2460,59 @@ class SherpaDictationBackend(ASRBackend):
         get_sherpa_dictation_backend (the same singleton the preload warms)."""
         self._ensure_rec()
 
-    def _ensure_rec(self):
-        if self._rec is not None:
-            return
-        with self._rec_lock:
-            if self._rec is not None:
-                return
-            from services import sherpa_dictation as _sd
-            if self._spec.streaming:
-                self._rec = _sd.build_online_recognizer(self._spec)
-            else:
-                self._rec = _sd.build_offline_recognizer(self._spec)
+    def _language(self, language: str | None = None) -> str:
+        """The language this model decodes in: the caller's, else the user's
+        dictation language; ``""`` (auto-detect) when neither is set or the
+        model takes none. Only Whisper has a language to pin."""
+        if self._spec.kind != "offline-whisper":
+            return ""
+        return normalize_speech_language(language) or dictation_language() or ""
 
-    def transcribe(self, audio_path: str, *, word_timestamps: bool = True) -> dict:
-        self._ensure_rec()
+    def _ensure_rec(self, language: str | None = None):
+        """Return the recognizer, building it on first use and rebuilding it
+        when the language changed (sherpa fixes a Whisper model's language at
+        construction). Callers keep the returned object for the whole decode,
+        so a concurrent rebuild never swaps it mid-stream."""
+        lang = self._language(language)
+        rec = self._rec
+        if rec is not None and self._rec_language == lang:
+            return rec
+        with self._rec_lock:
+            if self._rec is None or self._rec_language != lang:
+                from services import sherpa_dictation as _sd
+                if self._spec.streaming:
+                    self._rec = _sd.build_online_recognizer(self._spec)
+                elif lang:
+                    self._rec = _sd.build_offline_recognizer(self._spec, language=lang)
+                else:
+                    self._rec = _sd.build_offline_recognizer(self._spec)
+                self._rec_language = lang
+            return self._rec
+
+    def transcribe(self, audio_path: str, *, word_timestamps: bool = True,
+                   language: str | None = None) -> dict:
+        rec = self._ensure_rec(language)
         logger.info(
-            "sherpa-onnx dictation transcribing %s (model=%s, kind=%s)",
-            audio_path, self._spec.id, self._spec.kind,
+            "sherpa-onnx dictation transcribing %s (model=%s, kind=%s, language=%s)",
+            audio_path, self._spec.id, self._spec.kind, self._rec_language or "auto",
         )
         samples, sr = _load_audio_16k_mono_f32(audio_path)
         if self._spec.streaming:
             text = self._decode_online_oneshot(samples, sr)
         else:
-            text = self._decode_offline(samples, sr)
-        return _sherpa_result(text, samples, sr)
+            text = self._decode_offline(samples, sr, rec=rec)
+        result = _sherpa_result(text, samples, sr)
+        result["language"] = self._language(language) or "auto"
+        return result
 
-    def _decode_offline(self, samples, sr) -> str:
-        s = self._rec.create_stream()
+    def _decode_offline(self, samples, sr, *, rec=None) -> str:
+        # No ``rec``: the live socket re-decodes a window. Resolving here picks
+        # up a language changed mid-session and a recognizer the idle sweep
+        # released, instead of decoding on a stale or missing one.
+        rec = rec or self._ensure_rec()
+        s = rec.create_stream()
         s.accept_waveform(sr, samples)
-        self._rec.decode_stream(s)
+        rec.decode_stream(s)
         return (s.result.text or "").strip()
 
     def _decode_online_oneshot(self, samples, sr) -> str:
@@ -3666,6 +4006,53 @@ def sherpa_engine_model_id() -> str:
     return _sd.DEFAULT_MODEL_ID
 
 
+#: Languages a multilingual Whisper checkpoint can be pinned to (ISO 639-1,
+#: plus Hawaiian's three-letter code) — the set every size from Tiny up shares.
+WHISPER_LANGUAGES = frozenset(
+    "af am ar as az ba be bg bn bo br bs ca cs cy da de el en es et eu fa fi fo "
+    "fr gl gu ha haw he hi hr ht hu hy id is it ja jw ka kk km kn ko la lb ln lo "
+    "lt lv mg mi mk ml mn mr ms mt my ne nl nn no oc pa pl ps pt ro ru sa sd si "
+    "sk sl sn so sq sr su sv sw ta te tg th tk tl tr tt uk ur uz vi yi yo zh".split()
+)
+
+
+def normalize_speech_language(language: str | None) -> str | None:
+    """A spoken-language value ("uz", "uz-UZ", "Uzbek") as a Whisper code;
+    ``None`` for Auto, empty, or a language Whisper does not know."""
+    value = (language or "").strip().lower().replace("_", "-")
+    if not value or value == "auto":
+        return None
+    code = value.split("-", 1)[0]
+    if code not in WHISPER_LANGUAGES:
+        code = reference_language_code(value) or ""
+    return code if code in WHISPER_LANGUAGES else None
+
+
+def dictation_language() -> str | None:
+    """The language the user dictates in (``dictation.language``), or None to
+    let the recogniser guess.
+
+    Guessing is the default but fails for languages a model hears rarely: it
+    then transcribes the speech as a neighbouring language (Uzbek comes out as
+    Azerbaijani or Turkish), which reads as an unwanted translation. Naming
+    the language removes the guess for every engine that accepts one.
+    """
+    try:
+        from core import prefs
+
+        return normalize_speech_language(prefs.get("dictation.language"))
+    except Exception:  # noqa: BLE001 — prefs store unavailable → auto-detect
+        return None
+
+
+def speech_language_kwargs(backend, language: str | None = None) -> dict:
+    """The ``language`` decode kwarg for a dictation / transcription call: the
+    caller's language, else the saved dictation language. Empty for Auto and
+    for engines whose ``transcribe()`` takes no language."""
+    lang = normalize_speech_language(language) or dictation_language()
+    return transcribe_request_kwargs(backend, {"language": lang})
+
+
 def dictation_model_id() -> str | None:
     """The selected sherpa dictation model id, or None when dictation is off /
     no sherpa model is chosen. Env var wins (power-user pin), then prefs."""
@@ -3888,6 +4275,10 @@ def get_capture_asr_backend(*, skip_sherpa: bool = False) -> ASRBackend:
 ASR_MODEL_MISSING = "asr_model_missing"
 
 _PYTORCH_ASR_DEFAULT = "openai/whisper-large-v3-turbo"
+#: Transformers Whisper fine-tunes trained on a single language, and that
+#: language. Their generation config leaves the language unset, so without
+#: this the PyTorch backend would auto-detect on a model that only knows one.
+_SINGLE_LANGUAGE_CHECKPOINTS = {"aisha-org/sado-asr-v1": "uz"}
 _FASTER_WHISPER_DEFAULT = "Systran/faster-whisper-large-v3"
 
 
@@ -4255,3 +4646,4 @@ def asr_model_missing_detail(payload: dict) -> str:
         )
     return ("No speech-to-text model is installed. Download one from "
             "the engine's Weights list in Model Catalogue, then retry.")
+

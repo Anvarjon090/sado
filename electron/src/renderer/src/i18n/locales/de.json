@@ -2211,7 +2211,10 @@
     "mode_toggle": "Umschalten",
     "mode_hold": "Halt",
     "prompt_label": "Vokabelhinweis",
-    "prompt_sub": "Beim Diktieren erwartete Namen, Fachbegriffe und Schreibweisen. Wird von Faster Whisper, MLX Whisper und OpenAI-kompatiblen Engines genutzt (zusammen mit dem Audio an diesen Server gesendet); andere Engines ignorieren ihn."
+    "prompt_sub": "Beim Diktieren erwartete Namen, Fachbegriffe und Schreibweisen. Wird von Faster Whisper, MLX Whisper und OpenAI-kompatiblen Engines genutzt (zusammen mit dem Audio an diesen Server gesendet); andere Engines ignorieren ihn.",
+    "language_label": "Diktiersprache",
+    "language_sub": "Die Sprache, die Sie sprechen. Die automatische Erkennung kann sie mit einer ähnlichen Sprache verwechseln; eine feste Auswahl verhindert das. Gilt für Diktat und Transkription bei Engines, die eine Sprache annehmen.",
+    "language_auto": "Automatisch erkennen"
   },
   "trimmer": {
     "title": "Referenzaudio zuschneiden",

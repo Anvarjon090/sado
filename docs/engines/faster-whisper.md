@@ -67,6 +67,7 @@ transcription.
   ([#730](https://github.com/Anvarjon090/sado/issues/730)).
 - Transcribes are time-bounded: `OMNIVOICE_TRANSCRIBE_CHUNK_TIMEOUT_S`
   (default 120 s per dub chunk) and `OMNIVOICE_ASR_TRANSCRIBE_TIMEOUT_S`
-  (default 300 s whole-file).
+  (default 300 s whole-file, a floor that grows with the file's length and the
+  compute it runs on, capped at 4 h).
 
 Speed comparisons across engines live in [performance](../performance.md).

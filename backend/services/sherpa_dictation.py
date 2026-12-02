@@ -401,8 +401,17 @@ def is_installed(spec: SherpaModelSpec) -> bool:
 # ── Recognizers ──────────────────────────────────────────────────────────────
 
 
-def build_offline_recognizer(spec: SherpaModelSpec, *, download: bool = True):
-    """Construct an ``OfflineRecognizer`` for an offline transducer/whisper model."""
+def build_offline_recognizer(
+    spec: SherpaModelSpec, *, download: bool = True, language: str = "",
+):
+    """Construct an ``OfflineRecognizer`` for an offline transducer/whisper model.
+
+    ``language`` (ISO 639-1) pins a Whisper model to one spoken language; empty
+    lets it guess. The guess is unreliable for languages a small checkpoint
+    hears rarely — Whisper Tiny writes Uzbek speech out as Azerbaijani — so
+    callers pass the user's dictation language when one is set. Transducer
+    models take no language and ignore it.
+    """
     import sherpa_onnx
 
     d = _resolve_model_dir(spec, download=download)
@@ -430,7 +439,7 @@ def build_offline_recognizer(spec: SherpaModelSpec, *, download: bool = True):
             tokens=p("tokens"),
             num_threads=_threads_for(spec),
             provider=_PROVIDER,
-            language="",          # auto-detect
+            language=language or "",  # "" = auto-detect
             task="transcribe",
         )
     raise ValueError(f"{spec.id} is not an offline model (kind={spec.kind})")

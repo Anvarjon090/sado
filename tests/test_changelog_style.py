@@ -94,6 +94,13 @@ _REF_ALLOWLIST = (
     "**Tune voice** in the voice editor",
     # owner-requested word-by-word intonation (2026-11-17), no issue
     "**Intonation** on a finished take",
+    # owner report 2026-12-02: OpenAI transcription 504 on Sado ASR v1, no issue
+    "Long recordings no longer fail transcription with \"OpenAI transcription exceeded 300s\"",
+    "Sado ASR v1 and any Whisper checkpoint that ships its decoder cache disabled",
+    # owner report 2026-12-02: backend died on a data folder it could not create, no issue
+    "A data folder the backend cannot create now stops it with one actionable line",
+    # owner report 2026-12-02: a 12 s transcribe hung for minutes on word timestamps, no issue
+    "Word-level timestamps no longer freeze transcription on a full graphics card",
 )
 
 _HEADING = re.compile(r"^## \[([^\]]+)\](?:\s*[—–-]\s*(.*))?$")

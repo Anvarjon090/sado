@@ -126,15 +126,20 @@ try:
     _project_env = os.path.join(os.path.dirname(_backend_dir), ".env")
     if os.path.isfile(_project_env):
         dotenv.load_dotenv(_project_env, override=False)
-    # Load the durable per-user config (the in-app Settings source of truth) so
-    # env vars set once survive Tauri/Finder launches that don't inherit a shell
-    # environment. This OVERRIDES launcher-injected defaults: the desktop app
-    # injects a stale OMNIVOICE_CACHE_DIR from its own config before startup, so
-    # without override a models dir changed in Settings was ignored forever (#480).
-    from core.user_env import load_into_environ as _load_user_env
-    _load_user_env()
 except ImportError:
     pass
+
+# Load the durable per-user config (the in-app Settings source of truth) so env
+# vars set once survive Finder/Explorer launches that don't inherit a shell
+# environment. This OVERRIDES launcher-injected defaults: the desktop app
+# injects a stale OMNIVOICE_CACHE_DIR from its own config before startup, so
+# without override a models dir changed in Settings was ignored forever (#480).
+# Kept OUTSIDE the dotenv try: the parser is ours (core.user_env, stdlib only),
+# and a missing python-dotenv must not silently drop OMNIVOICE_DATA_DIR and
+# send the backend to the default folder, where a read-only profile kills it.
+from core.user_env import load_into_environ as _load_user_env
+
+_load_user_env()
 
 # ── cuDNN 8 library preload ─────────────────────────────────────────────
 # Moved into _phase_a_build (`native_preload` step, early-bind refactor): the
@@ -145,10 +150,22 @@ except ImportError:
 # Route HF/Torch caches to a single external directory when requested.
 _cache_dir = os.environ.get("OMNIVOICE_CACHE_DIR")
 if _cache_dir:
-    os.makedirs(_cache_dir, exist_ok=True)
-    os.environ["HF_HOME"] = _cache_dir
-    os.environ["HF_HUB_CACHE"] = _cache_dir
-    os.environ["TORCH_HOME"] = _cache_dir
+    try:
+        os.makedirs(_cache_dir, exist_ok=True)
+    except OSError as _cache_error:
+        # A models folder that cannot be created is a real problem, but not a
+        # reason to refuse to boot: HF keeps its default location, and the
+        # warning below lands in the backend log the Settings panel shows.
+        print(
+            f"warning: models folder '{_cache_dir}' is not writable "
+            f"({_cache_error}); using the default Hugging Face cache",
+            file=sys.stderr,
+            flush=True,
+        )
+    else:
+        os.environ["HF_HOME"] = _cache_dir
+        os.environ["HF_HUB_CACHE"] = _cache_dir
+        os.environ["TORCH_HOME"] = _cache_dir
 
 # ── Windows symlink fix ─────────────────────────────────────────────────────
 # HuggingFace Hub creates NTFS symlinks in its cache to deduplicate blobs

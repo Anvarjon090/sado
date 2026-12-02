@@ -2211,7 +2211,10 @@
     "mode_toggle": "Växla",
     "mode_hold": "Vänta",
     "prompt_label": "Ordförrådstips",
-    "prompt_sub": "Förväntade namn, fackord och stavningar vid diktering. Används av Faster Whisper, MLX Whisper och OpenAI-kompatibla motorer (skickas till den servern tillsammans med ljudet); andra motorer ignorerar det."
+    "prompt_sub": "Förväntade namn, fackord och stavningar vid diktering. Används av Faster Whisper, MLX Whisper och OpenAI-kompatibla motorer (skickas till den servern tillsammans med ljudet); andra motorer ignorerar det.",
+    "language_label": "Dikteringsspråk",
+    "language_sub": "Språket du talar. Automatisk identifiering kan förväxla det med ett närliggande språk; att välja språk förhindrar det. Används för diktering och transkribering i motorer som tar emot ett språk.",
+    "language_auto": "Identifiera automatiskt"
   },
   "trimmer": {
     "title": "Trimma referensljud",

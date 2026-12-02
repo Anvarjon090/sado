@@ -11,7 +11,12 @@ export function useDictationPreferences(enabled = true) {
     queryKey: dictationPreferencesKey,
     enabled,
     queryFn: () =>
-      apiJson<{ enabled: boolean; mode: 'hold' | 'toggle'; prompt?: string }>('/dictation/prefs'),
+      apiJson<{
+        enabled: boolean;
+        mode: 'hold' | 'toggle';
+        prompt?: string;
+        language?: string;
+      }>('/dictation/prefs'),
     refetchInterval: 10000,
   });
 }

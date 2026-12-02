@@ -2211,7 +2211,10 @@
     "mode_toggle": "Beralih",
     "mode_hold": "Tahan",
     "prompt_label": "Petunjuk kosakata",
-    "prompt_sub": "Nama, istilah, dan ejaan yang diharapkan saat mendikte. Dipakai oleh Faster Whisper, MLX Whisper, dan mesin yang kompatibel dengan OpenAI (dikirim ke server tersebut bersama audio); mesin lain mengabaikannya."
+    "prompt_sub": "Nama, istilah, dan ejaan yang diharapkan saat mendikte. Dipakai oleh Faster Whisper, MLX Whisper, dan mesin yang kompatibel dengan OpenAI (dikirim ke server tersebut bersama audio); mesin lain mengabaikannya.",
+    "language_label": "Bahasa dikte",
+    "language_sub": "Bahasa yang Anda ucapkan. Deteksi otomatis bisa keliru mengenalinya sebagai bahasa yang mirip; memilih bahasa mencegahnya. Dipakai untuk dikte dan transkripsi pada mesin yang menerima bahasa.",
+    "language_auto": "Deteksi otomatis"
   },
   "trimmer": {
     "title": "Pangkas audio referensi",

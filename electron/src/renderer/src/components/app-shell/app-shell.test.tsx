@@ -15,12 +15,20 @@ vi.mock('./workspace-sidebar', () => ({
 }));
 vi.mock('./repair-agent-dock', () => ({ RepairAgentDock: () => null }));
 vi.mock('./app-titlebar', () => ({
-  AppTitlebar: () => null,
+  AppTitlebar: () => <header data-testid="window-titlebar" />,
   TitlebarSlotProvider: ({ children }: any) => <>{children}</>,
 }));
 vi.mock('./system-notifications', () => ({ SystemNotifications: () => null }));
 vi.mock('@/components/command-palette', () => ({ CommandPalette: () => null }));
-vi.mock('../backend-gate', () => ({ BackendGate: ({ children }: any) => <>{children}</> }));
+// The real gate covers its container with `absolute inset-0`, like this one.
+vi.mock('../backend-gate', () => ({
+  BackendGate: ({ children }: any) => (
+    <>
+      <div data-testid="gate-overlay" className="absolute inset-0" />
+      {children}
+    </>
+  ),
+}));
 vi.mock('../bridge', () => ({ isMac: () => false }));
 vi.mock('@/hooks/use-backend-status', () => ({ useBackendStatus: () => ({ stage: 'ready' }) }));
 import { AppShell } from './app-shell';
@@ -36,4 +44,17 @@ it('renders the main sidebar on workspace routes as before', () => {
   route.pathname = '/clone';
   render(<AppShell />);
   expect(screen.getByTestId('main-sidebar')).toBeInTheDocument();
+});
+
+// An absolute overlay fills its nearest positioned ancestor. If that ancestor
+// holds the title bar, the gate's brand lands under the macOS traffic lights.
+it('opens the startup gate below the window title bar', () => {
+  route.pathname = '/clone';
+  render(<AppShell />);
+  let anchor = screen.getByTestId('gate-overlay').parentElement;
+  while (anchor && !/(^|\s)(relative|absolute|fixed|sticky)(\s|$)/.test(anchor.className)) {
+    anchor = anchor.parentElement;
+  }
+  expect(anchor).not.toBeNull();
+  expect(anchor).not.toContainElement(screen.getByTestId('window-titlebar'));
 });

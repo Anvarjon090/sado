@@ -2211,7 +2211,10 @@
     "mode_toggle": "Chuyển đổi",
     "mode_hold": "Giữ",
     "prompt_label": "Gợi ý từ vựng",
-    "prompt_sub": "Tên riêng, thuật ngữ và cách viết dự kiến khi đọc chính tả. Faster Whisper, MLX Whisper và các công cụ tương thích OpenAI sẽ dùng (gửi đến máy chủ đó cùng âm thanh); các công cụ khác bỏ qua."
+    "prompt_sub": "Tên riêng, thuật ngữ và cách viết dự kiến khi đọc chính tả. Faster Whisper, MLX Whisper và các công cụ tương thích OpenAI sẽ dùng (gửi đến máy chủ đó cùng âm thanh); các công cụ khác bỏ qua.",
+    "language_label": "Ngôn ngữ đọc chính tả",
+    "language_sub": "Ngôn ngữ bạn nói. Tự động phát hiện có thể nhầm với một ngôn ngữ gần giống; chọn sẵn ngôn ngữ sẽ tránh điều đó. Dùng cho đọc chính tả và phiên âm trên các công cụ nhận tham số ngôn ngữ.",
+    "language_auto": "Tự động phát hiện"
   },
   "trimmer": {
     "title": "Cắt âm thanh tham chiếu",

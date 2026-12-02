@@ -2213,7 +2213,10 @@
     "mode_toggle": "Attiva/disattiva",
     "mode_hold": "Tieni",
     "prompt_label": "Suggerimento lessicale",
-    "prompt_sub": "Nomi, gergo e grafie attesi durante la dettatura. Usato da Faster Whisper, MLX Whisper e dai motori compatibili con OpenAI (inviato a quel server insieme all’audio); gli altri motori lo ignorano."
+    "prompt_sub": "Nomi, gergo e grafie attesi durante la dettatura. Usato da Faster Whisper, MLX Whisper e dai motori compatibili con OpenAI (inviato a quel server insieme all’audio); gli altri motori lo ignorano.",
+    "language_label": "Lingua di dettatura",
+    "language_sub": "La lingua che parli. Il rilevamento automatico può confonderla con una lingua simile; sceglierla lo evita. Usata per dettatura e trascrizione con i motori che accettano una lingua.",
+    "language_auto": "Rilevamento automatico"
   },
   "trimmer": {
     "title": "Taglia l'audio di riferimento",

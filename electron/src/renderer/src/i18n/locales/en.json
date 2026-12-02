@@ -2290,7 +2290,10 @@
     "mode_toggle": "Toggle",
     "mode_hold": "Hold",
     "prompt_label": "Vocabulary hint",
-    "prompt_sub": "Names, jargon and spellings to expect while dictating. Used by Faster Whisper, MLX Whisper and OpenAI-compatible engines (sent to that server with the audio); other engines ignore it."
+    "prompt_sub": "Names, jargon and spellings to expect while dictating. Used by Faster Whisper, MLX Whisper and OpenAI-compatible engines (sent to that server with the audio); other engines ignore it.",
+    "language_label": "Dictation language",
+    "language_sub": "The language you speak. Auto-detect can mistake it for a similar language; choosing yours prevents that. Used by dictation and transcription on engines that take a language.",
+    "language_auto": "Auto-detect"
   },
   "trimmer": {
     "title": "Trim reference audio",

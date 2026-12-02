@@ -2290,7 +2290,10 @@
     "mode_toggle": "Almashtirish",
     "mode_hold": "Ushlab turish",
     "prompt_label": "Lug'at maslahati",
-    "prompt_sub": "Diktovkada kutiladigan ismlar, jargon va imlo. Faster Whisper, MLX Whisper va OpenAI-mos dvigatellar tomonidan ishlatiladi (audio bilan o'sha serverga yuboriladi); boshqa dvigatellar uni e'tiborsiz qoldiradi."
+    "prompt_sub": "Diktovkada kutiladigan ismlar, jargon va imlo. Faster Whisper, MLX Whisper va OpenAI-mos dvigatellar tomonidan ishlatiladi (audio bilan o'sha serverga yuboriladi); boshqa dvigatellar uni e'tiborsiz qoldiradi.",
+    "language_label": "Diktovka tili",
+    "language_sub": "Siz gapiradigan til. Avtomatik aniqlash uni o'xshash til bilan adashtirishi mumkin; tilni tanlasangiz, bunday bo'lmaydi. Til qabul qiladigan dvigatellarda diktovka va transkripsiya uchun ishlatiladi.",
+    "language_auto": "Avtomatik aniqlash"
   },
   "trimmer": {
     "title": "Namuna audioni qirqish",

@@ -81,6 +81,27 @@ def test_warm_never_loads_the_native_model_for_another_engine(monkeypatch):
     assert asyncio.run(generation.warm_tts())["state"] == "unsupported"
 
 
+def test_startup_preload_leaves_the_native_model_alone_for_another_engine(monkeypatch):
+    """With Navoiy selected, launch loaded Sado's own model anyway: the first
+    take then waited behind that load and had to evict it before starting."""
+    _engine(monkeypatch, "navoiy")
+    monkeypatch.setattr(model_manager, "model", None)
+    monkeypatch.setattr(model_manager, "_headless_worker", lambda: False)
+    monkeypatch.setattr(model_manager, "_checkpoint_in_local_cache", lambda _c: True)
+
+    async def load():
+        pytest.fail("loaded Sado for navoiy")
+
+    monkeypatch.setattr(model_manager, "_load_model_with_timeout", load)
+    monkeypatch.setattr(model_manager, "_model_lock", asyncio.Lock())
+
+    from core import device_caps
+
+    monkeypatch.setattr(device_caps, "detect_host_caps", lambda: types.SimpleNamespace(family="cuda"))
+    asyncio.run(model_manager.preload_model())
+    assert model_manager.model is None
+
+
 def test_warm_does_nothing_locally_for_a_remote_render(monkeypatch):
     _engine(monkeypatch, "omnivoice")
     monkeypatch.setattr(generation, "_routing_decision", lambda: types.SimpleNamespace(remote=True))

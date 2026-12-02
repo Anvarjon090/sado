@@ -41,6 +41,10 @@ vi.mock('./analytics-consent', () => ({
 vi.mock('@/features/settings/shortcut-settings', () => ({
   ShortcutSettings: () => <div>Shortcuts</div>,
 }));
+vi.mock('./bridge', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./bridge')>()),
+  isMac: () => true,
+}));
 import { SetupGate } from './setup-gate';
 beforeEach(() => localStorage.clear());
 afterEach(() => {
@@ -64,6 +68,14 @@ it('bypasses onboarding for a backend with required models present', async () =>
   mount();
   await screen.findByText('Studio');
   expect(screen.queryByText('Preflight')).not.toBeInTheDocument();
+});
+// The wizard opens below the window title bar, so on macOS it has no traffic
+// lights to clear: an inset here only pushes the brand off its column.
+it('keeps the setup header on the page column on macOS', async () => {
+  mock.ready = false;
+  mount();
+  await screen.findByText('Preflight');
+  expect(screen.getByRole('banner').className).not.toMatch(/\bpl-/);
 });
 it('requires passing preflight and installed models before completion', async () => {
   mock.ready = false;

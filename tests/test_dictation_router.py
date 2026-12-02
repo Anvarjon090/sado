@@ -64,7 +64,8 @@ def test_get_prefs_defaults(client):
     assert r.status_code == 200
     body = r.json()
     assert body == {"enabled": True, "mode": "toggle",
-                    "model_id": "sherpa-whisper-tiny", "prompt": ""}
+                    "model_id": "sherpa-whisper-tiny", "prompt": "",
+                    "language": "auto"}
 
 
 def test_set_prefs_persists_and_validates(client):
@@ -73,12 +74,14 @@ def test_set_prefs_persists_and_validates(client):
     assert r.status_code == 200
     body = r.json()
     assert body == {"enabled": False, "mode": "hold",
-                    "model_id": "sherpa-whisper-tiny", "prompt": ""}
+                    "model_id": "sherpa-whisper-tiny", "prompt": "",
+                    "language": "auto"}
     # Persistence: a follow-up GET sees the written values (round-trips through
     # the store the handler actually used — robust to prefs-reference swaps).
     got = client.get("/dictation/prefs").json()
     assert got == {"enabled": False, "mode": "hold",
-                   "model_id": "sherpa-whisper-tiny", "prompt": ""}
+                   "model_id": "sherpa-whisper-tiny", "prompt": "",
+                    "language": "auto"}
 
     # Bad mode rejected.
     assert client.post("/dictation/prefs", json={"mode": "nope"}).status_code == 400

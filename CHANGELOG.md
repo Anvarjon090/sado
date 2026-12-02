@@ -8,6 +8,25 @@ metadata and the backend fallback mirror it.
 
 ## [Unreleased]
 
+**Highlights**
+
+- Pick the language you dictate in, and Uzbek speech is no longer written out as Azerbaijani or Turkish
+- The first take after launch no longer waits when Navoiy or another add-on speech engine is selected
+
+### Changed
+
+- Dictation language in Settings → Dictation shortcut: name the language you speak and dictation and transcription stop guessing it
+- Uzbek dictation no longer comes out in Azerbaijani or Turkish: the chosen dictation language reaches every engine that takes one, and `/transcribe` now honours its `language` field
+- Sado ASR v1 always transcribes in Uzbek instead of auto-detecting the language
+- With Navoiy or another non-default speech engine selected, launch no longer loads the built-in model first, so the first take does not wait behind it
+
+### Fixed
+
+- Long recordings no longer fail transcription with "OpenAI transcription exceeded 300s": the whole-file budget starts at 300 s and grows with the file length and the device, and a timeout now says how it was derived
+- Sado ASR v1 and any Whisper checkpoint that ships its decoder cache disabled decode at normal speed again, and a VRAM-forced CPU fallback is named in the timeout instead of failing silently
+- A data folder the backend cannot create now stops it with one actionable line (folder, reason, how to move it) instead of a bare `PermissionError`, and an unwritable models cache no longer blocks startup at all
+- Word-level timestamps no longer freeze transcription on a full graphics card: when the alignment pass cannot fit in free VRAM the engine returns segment timestamps in seconds instead of running for minutes and wedging the GPU worker
+
 ## [0.5.11] — 2026-11-23
 
 Speech comes back two to three times faster, the first take included, and Settings is rebuilt around six clear sections.

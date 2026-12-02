@@ -78,7 +78,8 @@ Two more fallback chains run at load time:
   PATH lookup ([#479](https://github.com/Anvarjon090/sado/issues/479)).
 - Transcribes are time-bounded: each dub chunk by
   `OMNIVOICE_TRANSCRIBE_CHUNK_TIMEOUT_S` (default 120 s), whole files by
-  `OMNIVOICE_ASR_TRANSCRIBE_TIMEOUT_S` (default 300 s). Raise them for very
-  long files on slow hardware.
+  `OMNIVOICE_ASR_TRANSCRIBE_TIMEOUT_S` (default 300 s, a floor that grows with
+  the file's length and the compute it runs on, capped at 4 h). Raise them for
+  very long files on slow hardware.
 
 Speed comparisons across engines live in [performance](../performance.md).

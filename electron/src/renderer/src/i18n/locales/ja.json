@@ -2211,7 +2211,10 @@
     "mode_toggle": "トグル",
     "mode_hold": "ホールド",
     "prompt_label": "語彙ヒント",
-    "prompt_sub": "音声入力で想定される人名・専門用語・表記。Faster Whisper、MLX Whisper、OpenAI 互換エンジンのみが使用し（音声とともにそのサーバーへ送信されます）、その他のエンジンは無視します。"
+    "prompt_sub": "音声入力で想定される人名・専門用語・表記。Faster Whisper、MLX Whisper、OpenAI 互換エンジンのみが使用し（音声とともにそのサーバーへ送信されます）、その他のエンジンは無視します。",
+    "language_label": "音声入力の言語",
+    "language_sub": "話す言語です。自動検出では似た言語と取り違えることがあり、言語を選ぶとそれを防げます。言語を指定できるエンジンで、音声入力と文字起こしに使われます。",
+    "language_auto": "自動検出"
   },
   "trimmer": {
     "title": "リファレンスオーディオをトリミングする",

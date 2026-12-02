@@ -2213,7 +2213,10 @@
     "mode_toggle": "Alternar",
     "mode_hold": "Espera",
     "prompt_label": "Dica de vocabulário",
-    "prompt_sub": "Nomes, jargões e grafias esperados ao ditar. Usado pelo Faster Whisper, MLX Whisper e mecanismos compatíveis com OpenAI (enviado a esse servidor junto com o áudio); os demais mecanismos o ignoram."
+    "prompt_sub": "Nomes, jargões e grafias esperados ao ditar. Usado pelo Faster Whisper, MLX Whisper e mecanismos compatíveis com OpenAI (enviado a esse servidor junto com o áudio); os demais mecanismos o ignoram.",
+    "language_label": "Idioma do ditado",
+    "language_sub": "O idioma que você fala. A detecção automática pode confundi-lo com um idioma parecido; escolhê-lo evita isso. Usado no ditado e na transcrição com os motores que aceitam um idioma.",
+    "language_auto": "Detecção automática"
   },
   "trimmer": {
     "title": "Cortar áudio de referência",
